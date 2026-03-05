@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Pong</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #000;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    font-family: 'Courier New', monospace;
+    color: #fff;
+  }
+  #score {
+    font-size: 48px;
+    letter-spacing: 40px;
+    margin-bottom: 20px;
+    text-shadow: 0 0 10px #fff;
+  }
+  canvas {
+    border: 2px solid #333;
+    display: block;
+  }
+  #message {
+    font-size: 18px;
+    margin-top: 16px;
+    color: #aaa;
+    min-height: 24px;
+  }
+  #difficulty {
+    margin-bottom: 16px;
+    font-size: 14px;
+    color: #888;
+  }
+  #difficulty button {
+    background: transparent;
+    border: 1px solid #555;
+    color: #aaa;
+    padding: 4px 12px;
+    margin: 0 4px;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 13px;
+    border-radius: 3px;
+    transition: all 0.2s;
+  }
+  #difficulty button.active {
+    border-color: #fff;
+    color: #fff;
+  }
+  #difficulty button:hover {
+    border-color: #aaa;
+    color: #fff;
+  }
+</style>
+</head>
+<body>
+
+<div id="score">0 &nbsp; 0</div>
+<div id="difficulty">
+  Difficulty:
+  <button id="easy">Easy</button>
+  <button id="medium" class="active">Medium</button>
+  <button id="hard">Hard</button>
+</div>
+<canvas id="canvas" width="800" height="500"></canvas>
+<div id="message">Press SPACE or click to start &nbsp;|&nbsp; W/S or Mouse to move</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const scoreEl = document.getElementById('score');
+const messageEl = document.getElementById('message');
+
+const W = canvas.width;
+const H = canvas.height;
+const PADDLE_W = 12;
+const PADDLE_H = 80;
+const BALL_SIZE = 10;
+const PADDLE_SPEED = 6;
+
+const DIFFICULTY = {
+  easy:   { aiSpeed: 3,   aiReaction: 0.04 },
+  medium: { aiSpeed: 5,   aiReaction: 0.07 },
+  hard:   { aiSpeed: 7.5, aiReaction: 0.12 },
+};
+
+let diff = DIFFICULTY.medium;
+let gameState = 'idle'; // idle | playing | paused | scored
+
+let playerScore = 0;
+let aiScore = 0;
+
+let player = { x: 20, y: H/2 - PADDLE_H/2, dy: 0 };
+let ai     = { x: W - 20 - PADDLE_W, y: H/2 - PADDLE_H/2 };
+
+let ball = { x: W/2, y: H/2, dx: 0, dy: 0, speed: 0 };
+
+let keys = {};
+let mouseY = null;
+
+function resetBall(direction = 1) {
+  ball.x = W / 2;
+  ball.y = H / 2;
+  const angle = (Math.random() * 0.8 - 0.4); // -0.4 to 0.4 rad
+  ball.speed = 5;
+  ball.dx = direction * ball.speed * Math.cos(angle);
+  ball.dy = ball.speed * Math.sin(angle);
+}
+
+function startGame() {
+  if (gameState === 'playing') return;
+  playerScore = 0;
+  aiScore = 0;
+  player.y = H/2 - PADDLE_H/2;
+  ai.y = H/2 - PADDLE_H/2;
+  updateScore();
+  resetBall(Math.random() < 0.5 ? 1 : -1);
+  gameState = 'playing';
+  messageEl.textContent = '';
+}
+
+function updateScore() {
+  scoreEl.innerHTML = `${playerScore} &nbsp; ${aiScore}`;
+}
+
+function drawRect(x, y, w, h, color = '#fff') {
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, w, h);
+}
+
+function drawBall(x, y, size) {
+  ctx.fillStyle = '#fff';
+  ctx.shadowBlur = 12;
+  ctx.shadowColor = '#fff';
+  ctx.fillRect(x - size/2, y - size/2, size, size);
+  ctx.shadowBlur = 0;
+}
+
+function drawDashedCenter() {
+  ctx.setLineDash([12, 10]);
+  ctx.strokeStyle = '#333';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(W/2, 0);
+  ctx.lineTo(W/2, H);
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function clampPaddle(p) {
+  p.y = Math.max(0, Math.min(H - PADDLE_H, p.y));
+}
+
+function update() {
+  if (gameState !== 'playing') return;
+
+  // Player movement
+  if (mouseY !== null) {
+    player.y = mouseY - PADDLE_H / 2;
+  } else {
+    if (keys['w'] || keys['ArrowUp'])   player.y -= PADDLE_SPEED;
+    if (keys['s'] || keys['ArrowDown']) player.y += PADDLE_SPEED;
+  }
+  clampPaddle(player);
+
+  // AI movement
+  const aiCenter = ai.y + PADDLE_H / 2;
+  const targetY = ball.y;
+  if (Math.abs(aiCenter - targetY) > 5) {
+    ai.y += (targetY - aiCenter) * diff.aiReaction * (diff.aiSpeed / 5);
+    // Cap AI speed
+    const aiMove = (targetY - aiCenter) * diff.aiReaction;
+    const cappedMove = Math.max(-diff.aiSpeed, Math.min(diff.aiSpeed, aiMove));
+    ai.y = ai.y - (targetY - aiCenter) * diff.aiReaction * (diff.aiSpeed / 5) + cappedMove;
+  }
+  clampPaddle(ai);
+
+  // Ball movement
+  ball.x += ball.dx;
+  ball.y += ball.dy;
+
+  // Top / bottom wall bounce
+  if (ball.y - BALL_SIZE/2 <= 0) {
+    ball.y = BALL_SIZE/2;
+    ball.dy = Math.abs(ball.dy);
+  }
+  if (ball.y + BALL_SIZE/2 >= H) {
+    ball.y = H - BALL_SIZE/2;
+    ball.dy = -Math.abs(ball.dy);
+  }
+
+  // Player paddle collision
+  if (
+    ball.dx < 0 &&
+    ball.x - BALL_SIZE/2 <= player.x + PADDLE_W &&
+    ball.x + BALL_SIZE/2 >= player.x &&
+    ball.y >= player.y &&
+    ball.y <= player.y + PADDLE_H
+  ) {
+    ball.x = player.x + PADDLE_W + BALL_SIZE/2;
+    const hitPos = (ball.y - (player.y + PADDLE_H/2)) / (PADDLE_H/2); // -1 to 1
+    const angle = hitPos * 0.8;
+    ball.speed = Math.min(ball.speed + 0.3, 14);
+    ball.dx = ball.speed * Math.cos(angle);
+    ball.dy = ball.speed * Math.sin(angle);
+  }
+
+  // AI paddle collision
+  if (
+    ball.dx > 0 &&
+    ball.x + BALL_SIZE/2 >= ai.x &&
+    ball.x - BALL_SIZE/2 <= ai.x + PADDLE_W &&
+    ball.y >= ai.y &&
+    ball.y <= ai.y + PADDLE_H
+  ) {
+    ball.x = ai.x - BALL_SIZE/2;
+    const hitPos = (ball.y - (ai.y + PADDLE_H/2)) / (PADDLE_H/2);
+    const angle = hitPos * 0.8;
+    ball.speed = Math.min(ball.speed + 0.3, 14);
+    ball.dx = -ball.speed * Math.cos(angle);
+    ball.dy = ball.speed * Math.sin(angle);
+  }
+
+  // Scoring
+  if (ball.x < 0) {
+    aiScore++;
+    updateScore();
+    gameState = 'scored';
+    messageEl.textContent = 'Computer scores! Press SPACE to continue';
+    setTimeout(() => { if (gameState === 'scored') resetBall(1); gameState = 'playing'; messageEl.textContent = ''; }, 1200);
+  }
+  if (ball.x > W) {
+    playerScore++;
+    updateScore();
+    gameState = 'scored';
+    messageEl.textContent = 'You score! Press SPACE to continue';
+    setTimeout(() => { if (gameState === 'scored') resetBall(-1); gameState = 'playing'; messageEl.textContent = ''; }, 1200);
+  }
+
+  // Win condition
+  if (playerScore >= 7 || aiScore >= 7) {
+    gameState = 'idle';
+    messageEl.textContent = playerScore >= 7 ? 'You win! Press SPACE to play again' : 'Computer wins! Press SPACE to play again';
+  }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+
+  drawDashedCenter();
+
+  // Paddle glow
+  ctx.shadowBlur = 8;
+  ctx.shadowColor = '#4af';
+  drawRect(player.x, player.y, PADDLE_W, PADDLE_H, '#4af');
+  ctx.shadowColor = '#fa4';
+  drawRect(ai.x, ai.y, PADDLE_W, PADDLE_H, '#fa4');
+  ctx.shadowBlur = 0;
+
+  if (gameState === 'playing' || gameState === 'scored') {
+    drawBall(ball.x, ball.y, BALL_SIZE);
+  }
+
+  // Labels
+  ctx.fillStyle = '#333';
+  ctx.font = '13px Courier New';
+  ctx.textAlign = 'center';
+  ctx.fillText('YOU', W/4, H - 12);
+  ctx.fillText('CPU', 3*W/4, H - 12);
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// Input
+document.addEventListener('keydown', e => {
+  keys[e.key] = true;
+  if (e.key === ' ') {
+    e.preventDefault();
+    if (gameState === 'idle') startGame();
+    else if (gameState === 'scored') { /* wait for timeout */ }
+  }
+});
+document.addEventListener('keyup', e => { keys[e.key] = false; });
+
+canvas.addEventListener('mousemove', e => {
+  const rect = canvas.getBoundingClientRect();
+  mouseY = e.clientY - rect.top;
+});
+canvas.addEventListener('mouseleave', () => { mouseY = null; });
+canvas.addEventListener('click', () => { if (gameState === 'idle') startGame(); });
+
+// Difficulty buttons
+document.getElementById('easy').addEventListener('click', () => setDiff('easy'));
+document.getElementById('medium').addEventListener('click', () => setDiff('medium'));
+document.getElementById('hard').addEventListener('click', () => setDiff('hard'));
+
+function setDiff(name) {
+  diff = DIFFICULTY[name];
+  document.querySelectorAll('#difficulty button').forEach(b => b.classList.remove('active'));
+  document.getElementById(name).classList.add('active');
+  if (gameState === 'playing' || gameState === 'scored') {
+    gameState = 'idle';
+    messageEl.textContent = 'Difficulty changed. Press SPACE to restart';
+  }
+}
+
+loop();
+</script>
+</body>
+</html>
